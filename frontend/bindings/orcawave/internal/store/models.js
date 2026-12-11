@@ -57,9 +57,9 @@ export class HistoryEntry {
         if (!("PlayedAt" in $$source)) {
             /**
              * @member
-             * @type {string}
+             * @type {Date}
              */
-            this["PlayedAt"] = "0001-01-01T00:00:00.000Z";
+            this["PlayedAt"] = new Date("0001-01-01T00:00:00.000Z");
         }
 
         Object.assign(this, $$source);
@@ -71,7 +71,11 @@ export class HistoryEntry {
      * @returns {HistoryEntry}
      */
     static createFrom($$source = {}) {
+        const $$createField6_0 = $Create.DateFromTime;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("PlayedAt" in $$parsedSource) {
+            $$parsedSource["PlayedAt"] = $$createField6_0($$parsedSource["PlayedAt"]);
+        }
         return new HistoryEntry(/** @type {Partial<HistoryEntry>} */($$parsedSource));
     }
 }
@@ -143,9 +147,9 @@ export class Progress {
         if (!("UpdatedAt" in $$source)) {
             /**
              * @member
-             * @type {string}
+             * @type {Date}
              */
-            this["UpdatedAt"] = "0001-01-01T00:00:00.000Z";
+            this["UpdatedAt"] = new Date("0001-01-01T00:00:00.000Z");
         }
 
         Object.assign(this, $$source);
@@ -157,7 +161,11 @@ export class Progress {
      * @returns {Progress}
      */
     static createFrom($$source = {}) {
+        const $$createField8_0 = $Create.DateFromTime;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("UpdatedAt" in $$parsedSource) {
+            $$parsedSource["UpdatedAt"] = $$createField8_0($$parsedSource["UpdatedAt"]);
+        }
         return new Progress(/** @type {Partial<Progress>} */($$parsedSource));
     }
 }
