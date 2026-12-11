@@ -1,0 +1,757 @@
+# OrcaWave 实施 Checklist
+
+依据 docs/ui-design-report.md（v0.3）制定。每项完成后回填实测证据。
+
+## 阶段 0：前置阻塞与环境
+
+- [x] 0.1 直连 api.asmr.one 探测（§14.1 A/B/C 硬阻塞）
+      实测 2026-12-08：`curl: (35) Recv failure: Connection reset by peer`
+      结论：不可达 → 全站走 Go 代理（保守分支，§14.1 已预置该分支）
+- [x] 0.2 构建约束：业务包 CGO_ENABLED=0 可编译；Wails darwin 层必须 CGO_ENABLED=1
+- [x] 0.3 构建顺序：wails3 generate bindings → npm run build → go build
+
+## 阶段 1：Go 数据层（§14.2 store，本地唯一数据源）
+
+- [x] 1.1 store 连接、WAL、外键、迁移框架
+      internal/store/store.go：WAL + foreign_keys pragma + 迁移执行器
+- [x] 1.2 迁移表：work_progress（断点+历史）/ setting / offline_work
+      internal/store/migration/0001_init.sql：work_progress / history / setting / offline_work
+- [x] 1.3 Repository：断点读写、历史列表、设置、离线索引
+      internal/store/repo.go：SaveProgress / LoadProgress / AppendHistory / ListHistory / ClearHistory
+- [x] 1.4 表驱动单测（t.TempDir + 真实 SQLite）
+      `go test ./internal/store` 通过（t.TempDir + 真实 SQLite）
+
+## 阶段 2：Go API 层（§13，本项目最关键模块）
+
+- [x] 2.1 地址归一化 + 双形态判定（asmrOne / kikoeru）
+      internal/api/client.go：NormalizeBaseURL + 双形态判定
+- [x] 2.2 404-only 端点回退（网络/超时/429 一律上抛）
+      internal/api/endpoints.go：404-only 回退链
+- [x] 2.3 Bearer 鉴权 + JWT exp 解析 + 401 并发共享单次刷新
+      internal/api/client.go：Bearer + JWT exp + 401 单次共享刷新
+- [x] 2.4 429 指数退避、5xx 重试、错误分类（§13.9）
+      internal/api/client.go：429 退避 / 5xx 重试 / 错误分类
+- [x] 2.5 Normalizer：Work 字段归一化（name=社团名、duration=总时长、userRating 驼峰）
+      internal/api/model.go：字段归一化
+- [x] 2.6 Normalizer：workNo 派生（source_id 大写 / id 补零 8 位）
+      internal/api/model.go：workNo 派生
+- [x] 2.7 Normalizer：曲目树解析 + 多版本去重（默认 mp3 优先，无损偏好 flac 优先）
+      internal/api/model.go：曲目树解析 + 多版本去重
+- [x] 2.8 Normalizer：字幕配对（同名优先 + 0.3/0.7 打分，阈值 0.55）
+      internal/api/model.go：字幕配对打分
+- [x] 2.9 Normalizer：自然排序（01 < 02 < 10）
+      internal/api/model.go：自然排序
+- [x] 2.10 表驱动单测（httptest + JSON fixture）
+      `go test ./internal/api` 通过（httptest + fixture）
+
+## 阶段 3：Go 媒体层（§14.1 保守分支）
+
+- [x] 3.1 media.Proxy：Mode 配置项（proxy / direct / bufferFirst）
+      internal/media/proxy.go：Mode proxy/direct/bufferFirst
+- [x] 3.2 Range 透传与 206 转发、响应头白名单
+      internal/media/proxy.go：Range 透传 + 206 + 响应头白名单
+- [x] 3.3 封面代理 + 同源才注入 token
+      internal/app/media_proxy.go：/media?u= 与 /cover?u= 同源注入 token
+- [x] 3.4 io.LimitReader 上限与超时
+      DefaultMaxBytes = 512MiB + io.LimitReader
+- [x] 3.5 httptest 单测（206 / 超限 / 上游错误）
+      `go test ./internal/media` 通过
+
+## 阶段 4：Go 播放控制与 Service（§14.2）
+
+- [x] 4.1 player.Controller：唯一播放状态源 + 订阅广播
+      broadcastLocked 全程持锁；`go test -race ./internal/player` 通过
+- [x] 4.2 睡眠定时 + 淡出（截止时间由 Go 持有）
+      20 步线性淡出，结束后恢复原音量
+- [x] 4.3 keychain 凭据读写
+      internal/keychain + keychain_test.go 通过
+- [x] 4.4 Wails Service：Library / Player / Settings
+      3 服务 / 39 方法 / 8 模型 / 3 事件
+- [x] 4.5 事件注册与绑定生成
+      wails3 generate bindings → player:state / player:track / player:sleep-ended
+
+## 阶段 5：前端骨架（M1，§4 §5 §7）
+
+- [x] 5.1 设计令牌（Tailwind 4 + Neon-night 变量对齐 §4.2）
+      frontend/src/style.css：bg-base / bg-elev-1,2 / stroke / text-1..3 / theme-1,2 / grad / ok / warn / err
+- [x] 5.2 三栏布局 + 48px 标题栏 + 88px 播放条
+      App.vue + AppTitlebar.vue(h-12=48px) + AppPlaybar.vue(h-[88px])
+- [x] 5.3 侧边栏 8 项导航（我的可展开三分组）
+      AppSidebar.vue：发现/搜索/我的(三分组)/下载/社团/声优/标签/设置
+- [x] 5.4 路由表（§5.2）+ Pinia store
+      router.ts 8 条路由 + stores/player.ts + stores/settings.ts
+- [x] 5.5 基础组件：WorkCard / TrackRow / Chip / 状态占位四件套
+      WorkCard / WorkGrid / TrackRow / Chip / SkeletonCard / EmptyState / ErrorState / QueueDrawer
+
+## 阶段 6：前端业务（M2–M3，§6）
+
+- [x] 6.1 发现页：最新 / 随机来一部（前置筛选）/ 热门
+      DiscoverView.vue：release / rate / betterRandom + 随机播放
+- [x] 6.2 搜索页：300ms 防抖、RJ 直达、DSL 筛选
+      SearchView.vue：300ms 防抖 + RJ 直达
+- [x] 6.3 作品详情：曲目树、字幕 Tab
+      WorkView.vue：曲目列表 + 信息 Tab + 字幕标记
+- [x] 6.4 播放条 + 队列抽屉 + 进度记忆
+      AppPlaybar + QueueDrawer + 每 15s 写 work_progress
+- [x] 6.5 我的聚合页：收藏 / 播放列表 / 历史
+      LibraryView.vue + HistoryView.vue（收藏与歌单待登录接入）
+
+## 阶段 7：离线与集成（M4–M5）
+
+- [x] 7.1 下载队列 + 本地库
+      后端：0004_download_task.sql 建表（work_id+track_id 唯一）、download_repo.go 任务 CRUD
+      后端：download_service.go 单任务协程 + 临时文件 .part + Range 续传 + 大小校验 + 原子重命名
+      后端：来源未提供 downloadUrl 不入队；非音频 Content-Type 拒绝；取消清理临时文件；启动时把遗留 running 标记为 paused
+      前端：DownloadsView 三 Tab（进行中/已完成/失败）+ 暂停/继续/取消/重试/所在目录 + 本地库聚合
+      前端：删除记录与删除文件分开询问；全部清空区分「清除任务记录」与「删除本地文件」；总大小未知时用不确定进度条
+      前端：WorkView「下载」改为入队；TrackRow 右键菜单新增「下载到本地」（仅有 downloadUrl 时出现）
+- [x] 7.2 沉浸播放页 + 字幕层 + 封面取色
+      已完成：ImmersiveView.vue（模糊封面背景 + 大封面 + 睡眠定时 + 进度拖动 + 字幕层渲染）
+      已完成：frontend/src/lib/palette.ts 封面主色提取（HSL 分桶加权，驱动 --theme-1/--theme-2/--grad）
+      已完成：App.vue 监听 CoverURL 变化自动换主题色，无封面或取色失败时回落默认红
+- [x] 7.3 Media Session / 菜单栏 / 迷你窗 / 快捷键
+      已完成：快捷键（空格播放暂停、⌘←/→ 切轨、⌘K 搜索、Esc 退出沉浸）
+      已完成：Media Session（metadata + playbackState + setPositionState + play/pause/prev/next/seekto 动作）
+      未做：菜单栏、迷你窗（属 p0 平台级能力，按用户要求暂缓）
+
+## 阶段 8：前端页面功能与交互补全（§6 §7 §8 §9）
+
+> 范围：暂不触碰 p0 平台级能力（系统媒体键 / 菜单栏 / 迷你窗）与 M4 下载落盘，
+> 只补齐现有页面的交互完整性、一致性、真实可用。
+
+### 8A 曲目与详情页交互
+
+- [x] 8A.1 TrackRow 补齐行内操作：双击播放、加入队列、播放中动效
+- [x] 8A.2 WorkView 头图区补「⋯」更多菜单（复制 RJ / 浏览器打开 / 加入队列）
+- [x] 8A.3 WorkView 曲目 Tab 支持单轨「加入队列」
+
+### 8B 播放链路健壮性
+
+- [x] 8B.1 播放中断重试：1s/3s/5s 三次后跳下一轨，界面提示重试状态
+- [x] 8B.2 429 限流提示：不弹模态，顶部细提示「请求过于频繁，已退避」
+- [x] 8B.3 离线横幅：站点不可达时顶部细横幅「离线模式」
+
+### 8C 队列面板
+
+- [x] 8C.1 队列抽屉补「添加曲目」入口（当前作品剩余曲目追加进队列）
+- [x] 8C.2 队列「已播放」标签页支持「重播该轨」
+
+### 8D 设置页结构
+
+- [x] 8D.1 设置页按 §6.10 重组为 4 组：播放 / 外观 / 下载 / 账号与隐私
+- [x] 8D.2 外观组：字号缩放三档（100/115/130%）、列表密度、动画开关
+- [x] 8D.3 外观偏好落 localStorage 并驱动全局 CSS 变量，即时生效
+
+### 8E 搜索页
+
+- [x] 8E.1 空状态给出「热门标签」建议，点击直接发起搜索
+- [x] 8E.2 标签多选 + AND/OR 切换，DSL 拼装 `$tag:a$ $tag:b$`
+
+### 8F 无障碍与快捷键
+
+- [x] 8F.1 播放状态 aria-live 播报（「正在播放：曲目 N」）
+- [x] 8F.2 全局快捷键补齐：⌘↑/⌘↓ 音量、S 睡眠定时、⌘D 收藏、⌘L 加入队列
+
+### 8G 长列表性能
+
+- [x] 8G.1 列表项 > 200 时启用分批渲染，封面 IntersectionObserver 懒加载
+
+## 阶段 10：asmr.one 全功能对齐与界面重构
+
+> 前置：2026-12-09 通过 socks5 代理对 api.asmr.one 做了完整端点探测，结论如下（实测证据）。
+
+### 调研结论（真实站点能力）
+
+- 搜索：`GET /api/search?keyword=` 上游忽略关键词（永远返回全量 62978）；`GET /api/search/{keyword}` 路径形式有效；`POST /api/search/` JSON body 有效。项目现有 path→POST→query 回退链方向正确。
+- DSL 语法（必须用**显示名**，用 id 会返回 0 条）：
+  `$tag:ラブラブ/あまあま$` 15417、`$va:乙倉ゆい$` 76、`$circle:原初の白【特典全部更新】$` 175、
+  `$rate:4.5$` 46733（≥）、`$duration:3600$` 34843（≥ 秒）、`$price:0$`、`$lang:CHI_HANS$` 5406、`$age:adult$`。
+  **禁用**：`$duration:>1800$` / `$rate:>4.5$` / 区间 `a-b` 一律 500；多 token 空格并列 = AND（已验 `$tag:x$ $va:y$` 34 条）。
+- **补充实测（2026-12-09 二次探测）**：
+  `$age:` 有三个取值：`adult` 55929 / `general` 5919 / `r15` 1130，三档互斥且总和=全量。
+  `$sell:1$` 61930 有效，`$sell:$`（空值）返回 0，属无效写法。
+  `$subtitle:1$` 与 `$subtitle:0$` 均返回全量 62978 → **该 DSL token 不生效**。
+  **但字幕筛选能力本身可用**，须改用 query 参数 `subtitle=1`（详见下方「subtitle 筛选」修正）。
+  `$price:0$` 返回全量（等于未过滤），仅作为「免费」语义待确认，暂不暴露。
+  `$va:`/`$tag:`/`$circle:` 必须是**精确显示名**：`$va:餅梨あむ$`=1032、`$va:高梨はなみ$`=398 正确；`$va:人妻$`=0、`$tag:耳搔$`=0（名称不精确即 0 条）。UI 必须提供候选列表供选择，不允许自由输入。
+  `$tag:ASMR$`=18360、`$tag:治愈$`=9369 有效。多 DSL 组合 `$age:adult$ $lang:CHI_HANS$ $rate:4$`=2231，确认 AND 语义。
+- 排序维度：`release` / `rate_average_2dp` / `dl_count` / `review_count` / `price` / `nsfw` 可用；
+  **`/api/works` 上 `created_at` / `updated_at` / `rank` 返回 400，禁止使用**（注意：这是 `/api/works` 的白名单，
+  `/api/review` 端点反而**要求** `order=updated_at`，两者白名单不同，不可混用）。
+  **补充实测**：`create_date` / `id` 也可用（`create_date` 为入库时间，晚于 `release`，可用于「最近收录」）；
+  `rating` 返回 200 但 `works` 为空数组，`duration` 返回 400 → 两者均不可用。
+- 随机：`order=random` 支持 `seed` 参数（同 seed 返回同集合）。
+- 分页：`pageSize=200` 实测可返回 200 条（当前后端硬限 100）。
+- `/api/rankings` 系列 404，榜单只存在于 work 详情 `rank[]` 字段。
+- `/api/recommender/popular` 可用（totalCount=100）。
+  **修正**：`/api/recommender/recommend-for-user` 用 curl 裸测得 401（缺 token），**浏览器带完整 cookie 实测正常返回 100 条** → 该端点可用，但依赖登录态。
+- **重要修正：评分/评论/进度写入端点真实存在，但必须是 `PUT /api/review`**（`POST` 404）：
+  body `{work_id, rating, review_text, progress}`，三者均可单独更新，返回 `{"message":"更新成功"}`。
+  `progress` 枚举：`marked`(想听) / `listening`(在听) / `listened`(听过) / `replay`(重听) / `postponed`(搁置)。
+  `GET /api/review?progress=listening&page=1` 可按进度筛选我的作品，返回带 `progress`/`userRating`/`review_text` 的 works。
+  → 「想听/在听/听过/重听/搁置」五档进度是**服务端能力**，不是本地存储，应做成一等公民。
+- **字幕搜索是上游未实现的桩**：`GET /api/search/subtitles?keyword=` 存在且返回 works 结构，但关键词对结果**毫无影响**——传 `です`/`中文`/RJ 号/`zzzzzzzz` 都恒定返回同一条作品（id 344137）。此前「字幕搜索真实可用」的结论已被推翻，前端只能如实提示「上游暂未提供字幕全文检索」。
+- `/api/tags`（422 个标签，含 `count` 与 `i18n`）、`/api/vas`（声优全量）、`/api/circles`（社团全量）、
+  `/api/tags/{id}`、`/api/circles/{id}`、`/api/workInfo/{id}` 均可用，是「标签/声优/社团」三个分类浏览页的数据源。
+- **相似作品**：`POST /api/recommender/item-neighbors` body `{itemId, page, pageSize}` 可用（guest 下返回空，需真实账号行为数据）。
+- **标签投票**：`POST /api/vote/vote-work-tag` body `{workID, tagID, status}`；guest 返回 `vote.guestCanNotVote`，仅真实账号可用。
+- 播放列表真实端点：`/api/playlist/get-playlists`、`get-playlist-works`、`get-playlist-metadata`、
+  `create-playlist`、`edit-playlist-metadata`、`delete-playlist`、`add-works-to-playlist`、`remove-works-from-playlist`、
+  `get-default-mark-target-playlist`。系统保留歌单只有 `__SYS_PLAYLIST_MARKED` 与 `__SYS_PLAYLIST_LIKED`（无 listening/listened）。
+- `/api/auth/me` 返回 `{user:{name,group,email,recommenderUuid},auth,reg}`；注册走 `/api/auth/reg`。
+- **真实路由表（2026-12-09 无头浏览器实测，chrome headless + socks5 代理）**：
+  - `/` → 302 重定向到 **`/works`**
+  - `/works` 全部作品（默认 `order=create_date`，网格/列表切换 `view_module`/`view_column`/`list`，无限滚动）
+  - `/popular` 热门、`/recommend` 推荐作品（100 条）
+  - `/favourites` 收藏页，**只有两个 Tab：我的评价 / 我的进度**
+  - `/playlists` 播放列表、`/playlist` 单个歌单
+  - `/circles` 社团、`/tags` 标签、`/vas` 声优（均为全量列表页）
+  - `/work/RJ01709667` 作品详情（**URL 用 workno，API 用去掉 RJ 前缀的数字 `01709667`**）
+  - `/settings` 设置、`/about` 关于（含友情链接/年度报告）、`/login`
+  - **`/marked` `/listening` `/listened` `/replay` `/postponed` `/review` `/progress/*` `/search/*` 全部返回 404**
+    → 这些是从压缩 app.js 中提取到的**废弃路由字符串**，不是真实页面。禁止据此建页。
+
+- **真实请求参数（浏览器网络面板实测）**：
+  - 列表：`GET /api/works?order=create_date&sort=desc&page=1&pageSize=20&subtitle=0`
+  - 搜索：`GET /api/search/{关键词}?order=create_date&sort=desc&page=1&pageSize=20&subtitle=0&includeTranslationWorks=true`
+    （前端 URL 形态是 `/works?keyword=xxx`，**不是** `/search/xxx`）
+  - 详情：`GET /api/workInfo/{workno}` + `GET /api/tracks/{workno}?v=2`
+  - 相似：`POST /api/recommender/item-neighbors`
+  - 收藏页：`GET /api/review?order=updated_at&sort=desc&page=1`
+  - 播放列表：`GET /api/playlist/get-playlists?page=1&pageSize=20&filterBy=all`
+  - 分类：`GET /api/circles/`、`GET /api/tags/`、`GET /api/vas/`（**均带尾斜杠**）
+
+- **`subtitle` 筛选是 query 参数，真实生效（重要修正）**：
+  `GET /api/works?subtitle=0` = 62978 全量；`GET /api/works?subtitle=1` = **8059**（仅含字幕作品）。
+  `GET /api/search/{kw}?subtitle=1` = 503 vs `subtitle=0` = 1762。**前端「带字幕」筛选应使用该参数，不要用 `$subtitle:` DSL token。**
+  `includeTranslationWorks=true/false` 实测无差异，暂不使用。
+- 曲目树：`folder`/`audio`/`text`；audio 含 `mediaStreamUrl`/`mediaDownloadUrl`/`streamLowQualityUrl`/`duration`/`size`；
+  字幕 `.vtt` 走 `/api/media/stream/{workId}/{hash}`。
+- 作品详情可用字段：`dl_count`/`review_count`/`rate_average_2dp`/`rate_count`/`price`/`rank[]`/
+  `language_editions[]`/`translation_info`/`age_category_string`/`source_type`/`source_id`/`duration`/`has_subtitle`/`create_date`。
+
+### asmr.one 完整功能清单（按站点真实页面归类）
+
+> 图例：`✅` 本项目已实现 / `⬜` 待实现（后端可用）/ `⛔` 上游不可用，不做
+
+**A. 浏览与发现**
+- ✅ 首页（Hero + 最新/高分/热门/销量/评论排序 + 随机开播）
+- ✅ 全部作品网格 + 无限滚动分页
+- ✅ 热门作品（`order=dl_count`）
+- ⬜ 推荐作品页（`/recommend`，`POST /api/recommender/popular` + `recommend-for-user` 实测均返回数据，共 100 条）
+- ⬜ 最近收录（`order=create_date`，**这是站点默认排序**，比 `release` 更常用）
+- ⬜ 网格/列表视图切换（站点有 `view_module` 网格 / `view_column` 紧凑 / `list` 列表 三档）
+- ⬜ 文件夹浏览（`/folder` 路由 404，但详情页内有 `folder`/`ROOT`/`查看全部文件`，属详情页内能力）
+
+**B. 分类浏览**
+- ⬜ 标签库 `/tags`（422 个标签，带 `count` + `i18n` 多语言名，页面标题 "All tags"）
+- ⬜ 声优库 `/vas`（全量声优 + `count`，页面标题 "All vas"）
+- ⬜ 社团库 `/circles`（全量社团 + `count`，页面标题 "All circles"）
+- ⬜ 单个标签/声优/社团详情页（`/api/tags/{id}`、`/api/circles/{id}`、`$va:`/`$tag:`/`$circle:` 精确筛选）
+- ✅ 详情页内标签/声优/社团点击跳转（当前跳搜索页，可升级为分类页）
+
+**C. 搜索**
+- ✅ 关键词搜索（path → POST → query 回退链）
+- ✅ DSL 精确筛选：标签/声优/社团/最低评分/最短时长/语言/年龄分级
+- ✅ **带字幕筛选**：`subtitle=1` query 参数真实有效。实测默认列表 20 条中仅 9 条含字幕；加 `subtitle=1` 后 20/20 全部含字幕（`has_subtitle=true`），`subtitle=0` 等同不传。
+- ⛔ 字幕内容搜索（`GET /api/search/subtitles?keyword=`）：端点存在但关键词无效，是**上游桩**，不可当作真实全文检索。
+- ⛔ `$subtitle:` DSL token（实测无效，必须改用 `subtitle=` 参数）
+- ⛔ 价格筛选（`$price:0$` 等于未过滤，语义不明确）
+
+**D. 播放进度（五档，服务端一等公民）**
+- ⬜ 想听 `marked` / 在听 `listening` / 听过 `listened` / 重听 `replay` / 搁置 `postponed`
+- ⬜ 进度写入 `PUT /api/review`
+- ⬜ **详情页「标记进度」下拉菜单**（实测为 `arrow_drop_down` 下拉，5 个选项 + 「删除标记」）
+- ⬜ **收藏页「我的进度」Tab**（与「我的评价」并列，按「标记时间」排序，`GET /api/review?order=updated_at`）
+- ✅ 收藏（`__SYS_PLAYLIST_MARKED` 系统歌单）
+
+**E. 评价**
+- ⬜ **详情页「写评论」对话框**（实测含 5 星评分 + 5 档进度 + 删除标记 + 确定）
+- ⬜ 收藏页「我的评价」Tab（`GET /api/review?order=updated_at&sort=desc`）
+- ⬜ 打分（1–5 星，`PUT /api/review` body `rating`）
+- ⬜ 短评（`PUT /api/review` body `review_text`）
+- ⛔ 他人评论列表（`GET /api/review/{workId}` 404，站点仅展示聚合 `review_count`）
+- ⛔ 标签投票（guest 无权限，`vote.guestCanNotVote`）
+
+**F. 播放列表**
+- ✅ 系统收藏歌单
+- ✅ 自建歌单 CRUD（创建/改名/删除/增删作品）
+- ⬜ 歌单元数据（`playbackMode`/`privacy`/`locale` 字段可展示）
+- ⬜ 默认收藏目标歌单选择（`get-default-mark-target-playlist`）
+- ⬜ 歌单筛选 `filterBy=all` 参数
+
+**G. 播放器**
+- ✅ 播放/暂停/上一首/下一首/进度拖动/音量
+- ✅ 倍速 0.5–2.0
+- ✅ 重复模式 off/one/queue
+- ✅ 队列抽屉 + 重播已播放轨
+- ✅ 字幕 `.vtt` 配对与展示
+- ✅ 播放中断重试（1s/3s/2 次后 5s）
+- ⬜ **后退 5 秒 `replay_5` / 前进 30 秒 `forward_30`**（站点播放条实测有这两个按钮）
+- ⬜ **字幕上传 `cloud_upload`**（详情页有上传字幕按钮 + 「选择字幕文件」字段）
+- ⬜ **字幕开关 `subtitles` 按钮**
+- ⬜ 音质切换（`streamLowQualityUrl` 低音质流已在上游返回）
+- ⬜ 下载（详情页有 `download` 按钮 + `mediaDownloadUrl`）
+- ⬜ 反馈（详情页有 `report_gmailerrorred` 反馈按钮）
+- ⛔ 随机播放（后端无 Shuffle 能力；侧边栏「随心听」为独立入口，非播放器随机）
+- ⛔ 系统媒体键（P0，本轮不做）
+
+**H. 账号与设置**
+- ✅ guest 匿名登录
+- ⬜ 账号登录/注册（`/api/auth/me` + `/api/auth/reg`，未登录时详情页「添加到播放列表」提示「请先登录」）
+- ✅ 网络代理配置 http/https/socks5
+- ✅ 外观偏好本地持久化
+- ⬜ **睡眠模式 `bedtime`**（侧边栏有该入口）
+- ⬜ **夜间模式 `nights_stay`**（侧边栏显示「已禁用」）
+- ⬜ 播放偏好（默认音质/默认倍速/自动续播）
+- ⬜ 语言切换（`/settings` 有「语言」项，上游 `i18n` 字段支持多语言标签名）
+- ⬜ 关于页 `/about`（友情链接、2023/2024 年度报告）
+
+### 与当前实现的差距（阶段 10 完成后的剩余缺口）
+
+> 阶段 10（10A–10H）已全部完成，下列缺口为**实测后仍剩余**的部分，均已在阶段 11 拆分落地。
+
+- **五档进度完全缺失**（`PUT /api/review` 服务端能力，非本地存储）→ 见 11A/11B
+- **分类浏览三页（标签/声优/社团）完全缺失**，422 个标签与全量声优社团数据未被利用 → 见 11C
+- **打分/短评缺失**（`PUT /api/review` 可写）→ 见 11D
+- **字幕筛选与字幕内容搜索缺失**（`subtitle=1` 参数 + `/api/search/subtitles`）→ 见 11E
+- **推荐页与相似作品缺失**（`/recommend` 与 `item-neighbors` 实测可用）→ 见 11F
+- **播放器缺快进快退/音质/下载/反馈/字幕开关** → 见 11G
+- **设置缺默认倍速/默认音质/睡眠模式/语言/关于页** → 见 11H
+
+以下项目**已由阶段 10 完成，不再是缺口**（保留记录以免重复判断）：
+~~DTO 字段~~(10A)、~~排序维度~~(10B)、~~客户端过滤~~(10C)、~~卡片信息~~(10D)、
+~~详情页信息区~~(10E)、~~播放条倍速~~(10F)、~~随机 seed~~(10G)、~~视觉重构~~(10H)
+
+### 10A 后端作品字段补齐（dto）
+
+- [x] 10A.1 dto.Work 增加 `dlCount`/`reviewCount`/`price`/`rateCount`/`ageCategory`/`sourceType`/`createDate`
+- [x] 10A.2 dto.Work 增加 `rank`（term/category/rank/rankDate 列表）与 `languageEditions`
+- [x] 10A.3 WorkFromAPI 完成映射，`go test ./internal/dto ./internal/api` 通过
+- [x] 10A.4 前端 types.ts 同步字段，`vue-tsc --noEmit` 通过
+
+### 10B 排序维度扩展
+
+- [x] 10B.1 后端 order 白名单加入 `dl_count`/`review_count`/`price`（拒绝 400 维度）
+- [x] 10B.2 发现页排序 tab 扩展为 最新/高分/热门/销量/评论
+- [x] 10B.3 排序偏好落 localStorage，刷新后保持
+
+### 10C 搜索 DSL 服务端过滤
+
+- [x] 10C.1 搜索页 DSL 统一构造：`$tag:`/`$va:`/`$circle:`/`$rate:`/`$duration:`（复用 SearchView 的 filterDsl，未新增文件）
+- [x] 10C.2 搜索页时长/评分改为服务端 DSL 过滤（上游只支持 ≥ 语义，故改为「最短时长/最低评分」），删除「仅当前结果内」提示
+- [x] 10C.3 搜索页标签 OR 模式保留首屏合并策略并在界面标注
+- [x] 10C.4 实测 DSL 语义：`$duration:1200$` 返回 ≥1200 秒、`$rate:4.5$` 返回 ≥4.5，文案「最短时长/最低评分」一致
+
+### 10D 作品卡片信息增强
+
+- [x] 10D.1 WorkCard 增加评分、销量、语言版本角标
+- [x] 10D.2 列表密度与卡片视觉按新信息重排（信息行统一 11px，销量图标复用 Download）
+
+### 10E 详情页信息重构
+
+- [x] 10E.1 信息区补销量/评论数/价格/榜单名次/年龄分级/发售日（含 meta Tab）
+- [x] 10E.2 新增语言版本切换区（language_editions + 当前版本，点击跳转对应 workno）
+- [x] 10E.3 标签/声优/社团跳转保持可用
+- [x] 10E.4 价格单位为日元，统一显示 `JP¥`（避免被误读为人民币）
+
+### 10F 播放条倍速
+
+- [x] 10F.1 播放条新增倍速菜单 0.5/0.75/1/1.25/1.5/2
+- [x] 10F.2 倍速落 localStorage，切轨后保持（applyState 换源后重新套用 playbackRate）
+
+### 10G 发现页随机稳定性
+
+- [x] 10G.1 随机开播使用 seed，支持「同种子重抽」（seed 不变 page+1）与「换一批」（换 seed）
+- [x] 10G.2 实测上游 seed 语义：仅接受数字、page=1 同 seed 稳定、翻页得不同作品、换 seed 换结果
+- [x] 10G.3 后端 SanitizeSeed 守卫（非数字 seed 丢弃，避免上游 400）+ 单测覆盖
+- [x] 10G.4 本地候选池模式改用 excludeId 去重，筛选变更时重置随机状态
+
+### 10H 视觉与布局重构
+
+- [x] 10H.1 首页信息层级：Hero 区 + 排序/随机控制条 + 网格
+- [x] 10H.2 统一卡片/列表/详情页的间距与字号节奏
+- [x] 10H.3 三栏布局在窄窗口下优雅降级（侧栏 232→196，播放面板 280→236→<980px 隐藏）
+
+## 阶段 11：asmr.one 新发现能力落地（无头浏览器实测后修正）
+
+> 依据无头浏览器真实交互结果修正。**关键教训**：`/marked` `/listening` `/listened` `/replay` `/postponed` `/review` `/progress/*`
+> 全部 404，是从压缩 app.js 提取到的废弃路由，**不得据此建独立页面**；真实形态是 `/favourites` 的两个 Tab + 详情页下拉。
+
+### 11A 后端进度与评价能力（PUT /api/review）
+
+> **实测修正（务必遵守，否则会 400 或被静默忽略）**
+> 1. `progress: ""` **会被上游拒绝**（`400 progress: Invalid value`）。清空某字段必须显式发 **JSON `null`**，
+>    因此不能用 `*T` 表达三态，已新增 `api.Optional[T]`（`Unchanged/Set/Clear` + `omitzero`）。
+> 2. 删除整条标记用 **`DELETE /api/review?work_id=1709667`**（参数放 query，放 body 会 400），返回「删除标记成功」。
+> 3. **`progress` 过滤参数在上游完全无效**：五种取值 + `all` 均返回全量（实测 12277 条），
+>    故 `ListReviews` 不暴露 progress 过滤，按进度筛选须在本地对 `Work.Progress` 过滤。
+> 4. 列表里评分的字段名是 **`userRating`**（不是 `rating`）；只传 `rating` 写入后要读 `userRating` 才能核对。
+> 5. **guest 是共享公共账号**（已有 12277 条他人记录），自动化测试写入会污染公共数据，必须写完即清理。
+> 6. `/review` 的 order 白名单与 `/works` 不同：`updated_at` 合法；`created_at`/`rating` 会 500。
+
+- [x] 11A.1 `internal/api` 新增 `UpdateReview(ctx, workID, ReviewUpdate)` → `PUT /api/review`（三态字段，清空发 null）
+- [x] 11A.2 `internal/api` 新增 `ListReviews(ctx, page, pageSize)` → `GET /api/review?order=updated_at&sort=desc`（不传 progress）
+- [x] 11A.3 `internal/api` 新增 `ClearReview(ctx, workID)` → `DELETE /api/review?work_id=`（整条删除）
+- [x] 11A.4 `Progress` 枚举常量 marked/listening/listened/replay/postponed + 中文标签；非法值与空串本地拒绝
+- [x] 11A.5 新增 `api.Optional[T]` 三态类型，单测覆盖「省略 / 写入 / 显式 null」三种序列化形态
+- [x] 11A.6 新增 `ItemNeighbors(ctx, NeighborRequest)` → `POST /api/recommender/item-neighbors`（去 RJ 前缀、本地按 pageSize 截断）
+- [x] 11A.7 dto 层：`ProgressOptions()` / `ReviewInput.ToUpdate()`；`dto.Work` 补 `progress`/`progressLabel`/`reviewText`
+- [x] 11A.8 app 层暴露 `ProgressOptions` / `UpdateReview` / `Reviews` / `ClearReview` / `Neighbors`
+- [x] 11A.9 单测 13 项全通过（三态序列化、枚举校验、DELETE query、order 白名单、itemId 前缀剥离、空结果解码）
+- [x] 11A.10 真实上游端到端验证通过：写入 progress+rating+text → 读回一致 → null 清空 → DELETE → 邻居返回 5/100 条
+- [x] 11A.11 修复既有缺陷：`decodeWorks` 曾把合法空结果 `{"works":[],"pagination":{...totalCount:0}}` 误判为「unrecognized payload shape」，已修并补 4 项回归测试
+
+> **item-neighbors 实测补充**：浏览器真实 body 只有 `keyword`/`itemId`/`localSubtitledWorks`/`withPlaylistStatus`
+> 四个字段，**带 `page`/`pageSize` 会返回空列表**；该端点覆盖率有限（多数作品返回 0，热门作品如 `01035008` 返回 100 条），
+> 前端需为空态准备兜底文案。
+
+### 11B 五档播放进度 UI（形态按实测修正）
+
+- [x] 11B.1 详情页新增「标记进度」**下拉菜单**（想听/在听/听过/重听/搁置 + 删除标记），写入后即时回显
+- [x] 11B.2 作品卡片显示当前进度角标（有进度时，读 `Work.Progress` / `ProgressLabel`）
+- [x] 11B.3 收藏页改为**双 Tab 结构**：我的评价 / 我的进度（**不建独立进度路由页**）
+- [x] 11B.4 进度 Tab 复用 `Reviews(ctx, baseURL, page, pageSize, markedOnly)`，`markedOnly=true` 时后端附加 `filter=marked`
+- [x] 11B.5 进度与收藏关系说明（收藏=系统歌单，进度=review，二者独立）
+- [x] 11B.6 进度 Tab 空态文案对齐「在作品界面上点击星标、标记进度…」
+- [x] 11B.7 「删除标记」调用 `ClearReview`（整条删除，评分/短评/进度一起清），单档清空用 `UpdateReview{Progress: Clear}`
+
+> **11B 实测修正（推翻此前结论）**：此前记录的「上游 progress 过滤无效」只对 `progress=<值>` 成立。
+> 浏览器点「我的进度」Tab 时真实发送的是 **`filter=marked`**，这是有效服务端过滤：
+> 无 filter → total 12282（marked 6 / listening 16 / postponed 2）；`filter=marked` → total 1392（全部 marked）；
+> `filter=none` → 400（该端点只接受 marked 一种取值）。`filter=marked` 与 `pageSize` 可共存（24/50 均生效）。
+> 因此 11B.4 不再需要本地过滤。
+>
+> **收藏与进度是两个独立数据源**：详情页「收藏」写入系统歌单 `__SYS_PLAYLIST_MARKED`（total 2571），
+> 而 `/favourites` 页首屏数据来自 `/api/review`（1392）。详情页实测**没有独立收藏按钮**，
+> 只有「标记进度 / 写评论 / 下载」，收藏入口在侧边栏「我的收藏」。
+
+### 11C 分类浏览三页（标签/声优/社团）
+
+- [x] 11C.1 后端 `Tags(ctx)` / `VAs(ctx)` / `Circles(ctx)` → `/api/tags` `/api/vas` `/api/circles`（实测尾斜杠可有可无，两者都 200）
+- [x] 11C.2 标签页：422 个标签按 `count` 排序，支持本地搜索过滤 + 多语言名，标题「标签」
+- [x] 11C.3 声优页：5555 个声优按 `count` 排序，支持本地搜索过滤，标题「声优」
+- [x] 11C.4 社团页：5887 个社团按 `count` 排序，支持本地搜索过滤，标题「社团」
+- [x] 11C.5 点击任一分类项 → 跳转对应作品列表（`/category/{kind}/{id}` + 后端 `/{kind}/{id}/works`）
+- [x] 11C.6 详情页标签/声优/社团链接由「跳搜索页」升级为「跳分类页」（`openTaxonomy`）
+- [x] 11C.7 侧边栏新增「社团/声优/标签」三个入口（`Users`/`Mic2`/`Tags` 图标）
+
+> **11C 实测修正**：上游 `/api/tags` `/api/vas` `/api/circles` **不按 count 排序**（实测首项 count 分别为 37/1/108，乱序）。
+> 站点页面上的降序（22664→19835→18480…）来自**前端本地排序**。因此已在 `CategoryView.filteredItems`
+> 补 `sort((a,b) => b.count - a.count)`，与站点行为一致。
+>
+> **ID 类型差异（易踩坑）**：tag 与 circle 的 `id` 是**数字**，va 的 `id` 是 **UUID 字符串**。
+> 后端 `TagsFromAPI`/`CirclesFromAPI` 统一用 `strconv.Itoa` 转字符串，`VAsFromAPI` 直接透传，
+> 因此前端 `TaxonomyItem.ID` 一律按 string 处理，不能当数字用。
+
+### 11D 打分与短评（形态按实测修正）
+
+- [x] 11D.1 详情页「写评论」**对话框**：5 星评分 + 5 档进度 + 删除标记 + 确定（站点实测形态：标题「我的评论」，5 星 + 想听/在听/听过/重听/搁置 + 删除标记 + 确定 + textarea）
+- [x] 11D.2 打分点击同一星取消 → 前端传 `rating: 0`，由 `ReviewInput.ToUpdate` 转成 `api.Clear`（**序列化为 null，不能发空串**）
+- [x] 11D.3 短评输入（`review_text`），确定时提交；清空传空串同样走 `Clear`
+- [x] 11D.4 打分/短评/进度共用一次 `PUT /api/review`，单次请求串行提交
+- [x] 11D.5 展示聚合信息：`rate_average_2dp` / `rate_count` / `review_count`（只读，详情页实测显示 `★ 4.9 (34)`、`0 条评论`）
+- [x] 11D.6 读回自己评分时用 **`userRating`** 字段（不是 `rating`），已由 11A.7 映射到 `Work.MyRating`
+- [x] 11D.7 明确不做「他人评论列表」（上游无此端点）
+
+> **11D 实测修正（重要，与直觉相反）**：
+> 1. 单作品标记只能从 **`GET /api/work/{id}`**（单数）读取，返回 `userRating` / `review_text` / `progress` / `user_name`。
+>    `GET /api/review?work_id=xxx` 的 `work_id` 参数被上游**完全忽略**（仍返回 20 条全量列表），不能用来读单条。
+> 2. 三态语义经实测确认：**省略字段 = 保留原值**，**显式 `null` = 只清该字段**，两者互不影响。
+> 3. 上游 `PUT /api/review` 的 `rating` 支持三种值：`null` 清空、`0` 写入零分、正数为评分。
+>    但 Go 侧 `*float64` 收到 JSON `null` 会解码成 `nil`，语义退化为「不修改」，
+>    因此**前端清空评分必须传 `0`**（走 `ToUpdate` → `Clear` → 序列化 null），不能传 `null`。
+> 4. 已补两条单测锁定该语义：`TestReviewInputZeroRatingClears`、`TestReviewInputNullDecodesAsUnchanged`。
+> 5. guest 是公共账号，`filter=marked` 列表会被他人写入干扰，验证单作品状态必须走 `/api/work/{id}`。
+
+### 11E 字幕能力（含筛选与搜索，按实测修正）
+
+**实测结论**：
+- `subtitle=1` 是真实有效的服务端过滤参数；`subtitle=0` 等同不传（实测两者结果完全一致）。
+- `/works` 页面上的「带字幕」是**作品卡片角标**（`q-chip--colored` 蓝色标签），点击不触发任何请求，不是筛选按钮。
+- `GET /api/search/subtitles?keyword=` 是**未实现的桩**：无论关键词是什么都只返回同一条作品，不能当作字幕全文检索。
+- `$subtitle:` DSL token 实测无效，必须走 `subtitle=` query 参数。
+
+- [x] 11E.1 列表/搜索新增「带字幕」筛选，使用 **`subtitle=1` query 参数**，**不要用 `$subtitle:` DSL**
+- [x] 11E.2 后端 `SearchSubtitles(ctx, keyword, page)` → `GET /api/search/subtitles`（已实现，注释中如实标注上游桩性质）
+- [x] 11E.3 搜索页新增「搜字幕内容」模式切换（作品搜索 / 字幕搜索），字幕模式下隐藏作品专属筛选
+- [x] 11E.4 详情页字幕上传：**实测详情页无字幕上传入口**（只有标记进度 / 写评论 / 下载），不做假按钮
+- [x] 11E.5 播放器新增字幕开关 `subtitles` 按钮（已按作品 `has_subtitle` 渲染）
+- [x] 11E.6 空态/提示文案「仅匹配已收录字幕的作品。上游暂未提供字幕全文检索，结果可能不准确。」
+
+### 11F 排序与推荐（按实测修正）
+
+**实测结论**：
+- `create_date` 是**真实有效**的排序维度（200）。同一批数据下 `create_date` 首条 create_date=2026-11-01，
+  `release` 首条 release=2026-10-02，两者结果确有差异；`updated_at`/`created_at`/`rank` 仍为 400。
+- `POST /api/recommender/popular` guest 可用（200，total 100）。
+- `POST /api/recommender/recommend-for-user` **必须带 `recommenderUuid`**：缺失 401/400，带上后 guest 同样可用
+  （200，20 条 / total 100）。该 UUID 是站点浏览器本地生成并持久化的，并非登录态专属。
+- `/api/recommend` 别名路径 404，不存在。
+- `POST /api/recommender/item-neighbors` 的 `itemId` **必须是数字 ID**：传 `"RJ1714306"` 直接 400，
+  传 `1714306` 才 200（guest 下恒返回空列表，需真实账号收听行为）。
+- 视图切换站点确认为三档：`view_module`（网格）/ `view_column`（紧凑）/ `list`（列表）。
+
+- [x] 11F.1 后端 order 白名单加入 `create_date`（**站点默认排序，优先于 release**），补单测
+- [x] 11F.2 发现页默认排序改为「最近收录」，排序 tab 增补该档
+- [x] 11F.3 后端 `Popular(ctx)` → `POST /api/recommender/popular`（实测可用，total 100）
+- [x] 11F.4 新增「推荐」排序档 → `POST /api/recommender/recommend-for-user`，本地生成并持久化 `recommenderUuid`
+- [x] 11F.5 后端 `Neighbors(ctx, workNo)` → `POST /api/recommender/item-neighbors`（内部去 RJ 前缀转数字 ID）
+- [x] 11F.6 详情页新增「相似作品」区块（空态如实说明需站点账号收听行为）
+- [x] 11F.7 网格/紧凑/列表三档视图切换（`grid` / `compact` / `list`）
+
+### 11G 播放器补全（按实测图标修正）
+
+**实测结论**：
+- 详情页真实路径是 `/work/RJ...`（`/works/` 会 404），此前探测用错路径导致漏判按钮。
+- 播放条图标确认为 `skip_previous` / **`replay_5`** / `play_arrow` / **`forward_30`** / `skip_next`，
+  即后退 5 秒、前进 30 秒（非对称）。
+- 详情页确有 `download`（「下载」）与 `report_gmailerrorred`（「反馈」）两个按钮。
+- **下载是纯浏览器端实现**（zip-stream 逐文件下载 + 本地打包），**没有任何后端下载 API**；
+  文件树对话框含 mp3/wav/png/pdf 过滤、已选数量与总大小；guest 下点确认无请求、无下载（被静默拦截）。
+- **「反馈」按钮不发后端请求**：`submitFeedback` 走 Sentry `captureMessage`
+  （`Feedback RJ{id} {category}` + tags/contexts/extra），只弹「感谢你的反馈」。
+  类别枚举：noFiles / missingFiles / fileBroken / cantPlay / notOriginal / subtitleNotMatch / other。
+- 真正落到推荐系统的是 `POST /api/recommender/feedback`：body 仅 `{type, recommenderUuid, itemId}`，
+  guest 可用并返回 `1`；`type` 为收听里程碑
+  `start-listen` / `listen-5mins` / `listen-15mins` / `listen-30mins` / `listen-60mins` /
+  `listen-30percent` / `listen-60percent` / `open-detail`，非法值 400。
+- `item-neighbors` 的 `itemId` 实测：`"01709667"`（站点原样，保留前导零）与 `1709667` 均 200，
+  只有 `"RJ01709667"` 带前缀才 400 —— 此前「必须数字 ID」结论已修正为「去 RJ 前缀即可」。
+
+- [x] 11G.1 播放条新增 **后退 5 秒 `replay_5` / 前进 30 秒 `forward_30`**（`RotateCcw`/`RotateCw` + 角标）
+- [x] 11G.2 曲目模型暴露 `lowQualityUrl`，音质切换（标准/低音质）已可用
+- [x] 11G.3 低音质不可用时回落标准流并提示（`qualityNotice`）
+- [x] 11G.4 详情页下载按钮改为真实逐轨下载：`downloadUrl` 由后端代理注入，按 `downloadUrl` 逐个触发
+- [x] 11G.5 详情页新增「反馈问题」入口 → `POST /api/recommender/feedback`（`open-detail`），
+      并在 checklist 如实记录站点原生反馈走 Sentry、无工单 API
+
+### 11H 设置与偏好补全
+
+- [ ] 11H.1 设置页新增「默认倍速」偏好（新播放继承）
+- [ ] 11H.2 设置页新增「默认音质」偏好
+- [ ] 11H.3 设置页新增「默认收藏目标歌单」选择（`get-default-mark-target-playlist`）
+- [ ] 11H.4 账号区展示 `user.name`/`group`，预留登录/注册入口（未登录时收藏/歌单提示「请先登录」）
+- [ ] 11H.5 设置页新增「语言」项（对齐站点 `/settings`）
+- [ ] 11H.6 侧边栏新增「睡眠模式 `bedtime`」入口
+- [ ] 11H.7 侧边栏「夜间模式 `nights_stay`」入口（站点标注「已禁用」，本项目可做真实深色模式）
+- [ ] 11H.8 新增「关于」页（`/about`，含友情链接与年度报告外链）
+
+## 阶段 12：按《ASMR-Desktop 产品设计与交互规格书》重构
+
+> 依据 docs/ASMR-Desktop-产品设计与交互规格书.md 逐章落地，按 Phase 顺序推进。
+> 原则：先视觉基座与信息架构，再页面结构，最后数据模型；每批完成后构建验证。
+
+### 12A 视觉基座（§5.2 §5.4 §5.6）
+
+- [x] 12A.1 颜色 Token 全量替换为规格书深色主题
+      style.css 新增规范 Token：--color-bg #17191F / --color-sidebar #1D2027 / --color-panel #222630 /
+      --color-panel-hover #2B303B / --color-border #343A46 / --color-text #F1F2F5 /
+      --color-text-secondary #A6ADBA / --color-text-muted #747D8B / --color-accent #9277E8 /
+      --color-accent-hover #A58DF0 / --color-success #55B98A / --color-warning #E3B466 / --color-danger #E16D78
+- [x] 12A.2 旧变量名保留为兼容别名（--bg-base/--bg-elev-1/--stroke/--text-1..3/--theme-1..2/--grad）
+      避免一次性改动所有页面；现有组件无需改名即可切换到新配色
+- [x] 12A.3 夜间模式 dim 主题同步到新 Token 体系（--color-bg #121419 等）
+- [x] 12A.4 尺寸 Token：--size-titlebar 48 / --size-sidebar 208 / -mid 184 / -min 72 /
+      --size-playbar 84 / --pad-page-x 28 / --pad-page-y 24
+- [x] 12A.5 圆角 Token：--radius-card-lg 12 / --radius-card 10 / --radius-button 8 / --radius-input 8 / --radius-cover 8
+- [x] 12A.6 清除全部硬编码旧红色（rgba(255,77,77)/rgba(255,45,114)/rgba(255,84,112)/#ff4d4d/#ff2d72/#ff5470/#06070f）
+      15 个文件统一映射到新强调色与危险色，残留检查为空
+- [x] 12A.7 封面取色默认主题色改为 #9277e8 / #a58df0（lib/palette.ts）
+
+### 12B 窗口与 App Shell（§5.2 §6.1）
+
+- [x] 12B.1 窗口默认尺寸 1280×820 → 1240×780，最小 960×640 保持
+- [x] 12B.2 窗口背景色 application.NewRGB(6,7,15) → (23,25,31)
+- [x] 12B.3 标题栏保持 48px（h-12），与规格书一致
+- [x] 12B.4 底部播放器高度 88px → 84px
+- [x] 12B.5 侧栏宽度按 §5.3 断点：≥1280 为 208px，1080–1279 为 184px，<1080 收缩 72px
+
+### 12C 信息架构与路由（§4.1 §4.3）
+
+- [x] 12C.1 侧边栏精简为五个一级入口：发现 / 搜索 / 收藏 / 历史 / 下载
+- [x] 12C.2 移除「我的」折叠分组与社团/声优/标签一级入口（改为分类页二级入口）
+- [x] 12C.3 侧栏底部展示数据源状态与设置入口，符合 §6.1
+- [x] 12C.4 侧栏顶部新增产品标识，符合 §6.1
+- [x] 12C.5 路由表对齐：/discover、/search、/work/:rj、/category/:kind/:id、
+      /favorites、/history、/downloads、/player、/settings
+- [x] 12C.6 根路径重定向 / → /discover
+- [x] 12C.7 旧路径兼容重定向：/library/works → /favorites、/library/history → /history、/immersive → /player
+- [x] 12C.8 沉浸式播放器路由改名 /player（name=player），退出返回 /discover
+
+### 12D 设置页重构（§6.9）
+
+- [x] 12D.1 改为左侧二级分类 + 右侧表单内容的两栏结构
+- [x] 12D.2 左侧分类：通用 / 播放 / 网络 / 账号与隐私 / 外观 / 缓存 / 快捷键 / 关于
+- [x] 12D.3 通用区：站点地址、界面语言、保存、连通性检测
+- [x] 12D.4 播放区：媒体模式、默认倍速、优先无损、睡眠淡出、默认收藏目标歌单（只读）
+- [x] 12D.5 网络区：代理地址、直连、socks5/http/https 预设、连通性检测
+- [x] 12D.6 账号与隐私区：登录/退出、group 徽标、隐私说明
+- [x] 12D.7 外观区：字号缩放、列表密度、界面动效、夜间模式
+- [x] 12D.8 缓存区：如实说明离线下载尚未开放
+- [x] 12D.9 快捷键区：8 项真实快捷键说明
+- [x] 12D.10 关于区：产品定位与数据源、版权声明
+- [x] 12D.11 修复账号区 v-else 缺少相邻 v-if 导致的模板编译失败
+
+### 12E 数据模型三层化（§10.1 §10.2）
+
+- [x] 12E.1 新增迁移 0002_work_edition_track.sql
+- [x] 12E.2 work 表：work_id / numeric_id / title / circle / release_date / cover_url / nsfw / dl_count / rate_average / updated_at
+- [x] 12E.3 edition 表：edition_id / work_id / kind / label / language / track_count，外键级联删除
+- [x] 12E.4 track 表：track_id / edition_id / work_id / track_index / title / media_type / duration_ms / size_bytes / stream_url
+- [x] 12E.5 favorite / play_queue / listen_event 独立建表，不与时序表混用
+- [x] 12E.6 store_test 覆盖新表存在性
+- [x] 12E.7 新增级联删除测试，验证删除 work 后 edition/track 不留孤儿行
+
+### 12F 页面布局对齐（§5.2 §5.3 §6.2）
+
+- [x] 12F.1 全部视图根容器内边距统一为 28px / 24px（--pad-page-x / --pad-page-y）
+- [x] 12F.2 网格列数按 §5.3 断点：≥1280 为 5 列、1080–1279 为 4 列、<1080 为 3 列
+- [x] 12F.3 网格改为固定列数 + minmax(0,1fr)，避免卡片宽度被内容撑破
+- [x] 12F.4 窗口 resize 时重新计算列数，卸载时移除监听
+
+## 阶段 13：严格按规格书重构（唯一依据：docs/ASMR-Desktop-产品设计与交互规格书.md）
+
+### 13A 本地目录结构（§10.3）
+
+- [x] 13A.1 目录改为 database / cache(covers, subtitles, media-buffer) / downloads / logs / backups
+- [x] 13A.2 数据库文件名与规格书一致
+- [x] 13A.3 通过跨平台用户目录 API 获取，不写死路径
+
+### 13B 收藏页（§6.5）
+
+- [x] 13B.1 页面标题「收藏」+ 收藏数量统计
+- [x] 13B.2 网格/列表切换
+- [x] 13B.3 排序：收藏时间 / 作品名 / 最近播放
+- [x] 13B.4 本地搜索收藏
+- [x] 13B.5 取消收藏立即更新 UI
+- [x] 13B.6 空状态「还没有收藏作品」+ 去发现按钮
+- [x] 13B.7 移除与评价/进度混在一起的旧 Tab 语义
+
+### 13C 历史页（§6.6）
+
+- [x] 13C.1 Tab：继续收听 / 最近播放
+- [x] 13C.2 继续收听展示进度条、已播放/总时长、最近播放时间
+- [x] 13C.3 点击继续播放恢复 Edition/Track/position
+- [x] 13C.4 点击主体进入详情且不自动播放
+- [x] 13C.5 最近播放支持删除单条
+- [x] 13C.6 清空历史二次确认，且不清收藏/下载/缓存
+
+### 13D 下载页（§6.7）
+
+- [x] 13D.1 Tab：进行中 / 已完成 / 失败
+- [x] 13D.2 来源未提供下载时不显示下载入口，页面如实说明
+- [x] 13D.3 每个 Tab 均有空状态与说明
+
+### 13E 标题栏与导航（§4.3 §4.4）
+
+- [x] 13E.1 标题栏补返回/前进
+- [x] 13E.2 标题栏设置入口
+- [x] 13E.3 页面切换不重建音频引擎、不清队列、不重置进度
+- [x] 13E.4 页面切换滚动到顶部，前进/后退恢复滚动位置
+
+### 13F 发现页（§6.2）
+
+- [x] 13F.1 页面标题「发现」
+- [x] 13F.2 顶部快捷筛选：热门 / 最新 / 随机
+- [x] 13F.3 随机发现说明为「本页随机」或服务端随机
+- [x] 13F.4 Circle / CV / Tag 快捷入口
+- [x] 13F.5 卡片补收藏按钮（悬停显示）
+
+### 13G 搜索页（§6.3）
+
+- [x] 13G.1 Tab：全部 / 作品 / CV / Circle / Tag
+- [x] 13G.2 输入防抖 250–350ms，RJ 立即触发
+- [x] 13G.3 新查询忽略旧结果
+- [x] 13G.4 筛选区默认折叠，展开含语言/时长/Tag/CV/Circle
+- [x] 13G.5 已选筛选 Chip 可单独移除，清除筛选不清关键词
+- [x] 13G.6 URL query 恢复搜索与筛选状态
+- [x] 13G.7 无结果给出可执行建议
+
+### 13H 作品详情页（§6.4）
+
+- [x] 13H.1 顶部封面 180–220px 正方形 + 右侧信息，窄窗口纵向
+- [x] 13H.2 RJ 编号点击复制
+- [x] 13H.3 Circle / CV / Tag 可点击 Chip
+- [x] 13H.4 Edition 选择器：单版本不显示，多版本默认选中可播放版本
+- [x] 13H.5 切换版本只换 Track 列表，不自动播放
+- [x] 13H.6 Track 行：顺序号/名称/时长/格式/字幕标识/缓存状态
+- [x] 13H.7 单击选中不播放，双击播放，播放图标直接播放
+- [x] 13H.8 右键菜单：播放/加入队列/下一首播放/复制名称
+- [x] 13H.9 播放全部替换队列，加入队列追加不打断
+- [x] 13H.10 外部打开走系统浏览器
+
+### 13I 设置项（§16）
+
+- [x] 13I.1 通用：主题、界面语言、启动页、关闭行为
+- [x] 13I.2 播放：默认音量 70%、默认速度 1.0×、播放模式、切歌保留速度
+- [x] 13I.3 字幕：默认显示、字号 22px、偏移 0ms、背景透明度
+- [x] 13I.4 网络：请求超时 15s、代理配置（保留自动探测）
+- [x] 13I.5 缓存：目录、上限 2GB、使用量、清理
+- [x] 13I.6 隐私：封面保护、历史记录、清理搜索历史
+- [x] 13I.7 快捷键与关于
+- [x] 13I.8 修改即时生效，需重启项明确标注
+
+### 13J 队列抽屉（§7.6）
+
+- [x] 13J.1 宽度 360–400px，标题含总 Track 数
+- [x] 13J.2 当前播放单独高亮，待播放按真实顺序
+- [x] 13J.3 拖拽排序 / 移除 / 播放指定 Track
+- [x] 13J.4 清空待播放需确认，不停止当前音轨
+- [x] 13J.5 队列为空时当前 Track 仍可播放，结束后 Idle
+
+### 13K 沉浸式播放器（§6.8）
+
+- [x] 13K.1 左侧 42% 封面/作品名/CV/Circle/当前 Track，右侧 58% 字幕区
+- [x] 13K.2 封面最大 360×360，无封面统一占位
+- [x] 13K.3 字幕当前行聚焦、上下文降低对比度
+- [x] 13K.4 手动滚动暂停自动跟随 + 回到当前字幕
+- [x] 13K.5 无字幕展示作品信息与导入入口
+
+### 13L 播放条补充（§7.1）
+
+- [x] 13L.1 左栏补收藏按钮
+- [x] 13L.2 队列按钮显示待播放数量
+
+## 阶段 9：验收（§16）
+
+### 13M 错误与空状态（§17）
+
+- [x] 13M.1 新增 lib/errors.ts 统一错误文案映射层：按错误类型选择用户文案
+- [x] 13M.2 前端不再直接展示 Go 错误堆栈与完整 URL（URL 与请求行先剥离再兜底）
+- [x] 13M.3 覆盖 §17.2 表格全部场景：网络断开 / 超时 / 资源过期 / 不存在 / 格式不支持 / 解码失败 / 字幕解析 / 数据库 / 磁盘不足
+- [x] 13M.4 16 个视图与组件统一改用 userMessage(err)，残留旧式取值检查为空
+- [x] 13M.5 列表页空状态齐备：加载中骨架、加载失败 ErrorState、无结果/无收藏/无历史/无下载任务均有说明与主行动按钮
+- [x] 13M.6 后端新增 internal/errs 统一错误对象 {code,message,retryable,details}，经 Wails MarshalError 序列化到前端
+- [x] 13M.7 前端优先按 code 选文案，code 缺失时回落到正则匹配；不展示 Go 堆栈与完整 URL
+- [x] 13M.8 ErrorState 支持次级操作，磁盘不足→缓存设置、网络断开→查看缓存，其余保持仅重试
+- [x] 13M.9 离线且无缓存：全局 offline 状态 + 统一空状态，全部网络列表页接入
+- [x] 13M.10 日志写入应用数据目录 logs/，自动过滤完整媒体 URL、授权头、Cookie、Token 与敏感查询
+- [x] 13M.11 播放错误仅记录 Track ID、错误码、播放器状态与平台信息
+
+### 13N 可访问性与性能（§19）
+
+- [x] 13N.1 列表与详情封面统一 loading="lazy" + decoding="async"
+- [x] 13N.2 播放状态不再只靠颜色：作品卡片增加「正在播放」文字徽标 + 暂停图标 + aria-label
+- [x] 13N.3 队列抽屉补 role="dialog"/aria-modal/aria-label，打开时焦点移入关闭按钮
+- [x] 13N.4 Esc 关闭队列抽屉，且优先于路由返回
+- [x] 13N.5 焦点样式补输入类控件内描边，深色背景上清晰可见
+- [x] 13N.6 作品网格沿用分段渲染 + IntersectionObserver 增量挂载，避免一次性挂载数千 DOM
+
+## 阶段 9：验收（§16）
+
+- [ ] 8.1 冷启动 < 1.5s、首屏 12 卡 < 800ms
+- [ ] 8.2 点击播放到出声 < 500ms（在线）
+- [ ] 8.3 连续播放 3 小时内存 ±10%
+- [ ] 8.4 全流程键盘可达（已补快捷键、aria-live、抽屉 Esc 与焦点入框，待人工复核）
+
+## 待拍板（§17，不阻塞当前实现）
+
+- 首版是否做登录（匿名浏览 + 本地收藏 vs 账号互通）
+- 收藏归属：系统歌单 __SYS_PLAYLIST_MARKED vs 纯本地
+- 是否允许音频长期落盘，不需要做
+- 是否首版做双语字幕，不需要做
+- 五档进度是否自动推进（播完自动置「听过」/ 开播自动置「在听」）还是纯手动
+- 字幕内容搜索是否进首版（依赖上游字幕收录覆盖率）
+- 音质切换是否需要记忆到「每作品」粒度，不需要做
+- 分类页 422 个标签是否做虚拟滚动（当前清单只要求本地搜索过滤），可以做

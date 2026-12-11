@@ -1,0 +1,173 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #17191f;
+  --color-text: #f1f2f5;
+  --color-muted: #a6adba;
+  --color-faint: #747d8b;
+  --color-accent: #9277e8;
+  --color-accent-2: #a58df0;
+  --color-ok: #55b98a;
+  --color-warn: #e3b466;
+  --color-err: #e16d78;
+  --radius-card: 10px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+@layer base {
+  :root {
+    /* 规格书 §5.4 深色主题（默认）—— 规范 Token */
+    --color-bg: #17191f;
+    --color-sidebar: #1d2027;
+    --color-panel: #222630;
+    --color-panel-hover: #2b303b;
+    --color-border: #343a46;
+    --color-text: #f1f2f5;
+    --color-text-secondary: #a6adba;
+    --color-text-muted: #747d8b;
+    --color-accent: #9277e8;
+    --color-accent-hover: #a58df0;
+    --color-success: #55b98a;
+    --color-warning: #e3b466;
+    --color-danger: #e16d78;
+
+    /* 规格书 §5.2 窗口与布局尺寸 */
+    --size-titlebar: 48px;
+    --size-sidebar: 208px;
+    --size-sidebar-mid: 184px;
+    --size-sidebar-min: 72px;
+    --size-playbar: 84px;
+    --pad-page-x: 28px;
+    --pad-page-y: 24px;
+
+    /* 规格书 §5.6 圆角 */
+    --radius-card-lg: 12px;
+    --radius-button: 8px;
+    --radius-input: 8px;
+    --radius-cover: 8px;
+
+    /* 兼容层：既有组件使用这些别名，统一映射到上面的规范 Token */
+    --bg-base: var(--color-bg);
+    --bg-sidebar: var(--color-sidebar);
+    --bg-elev-1: var(--color-panel);
+    --bg-elev-2: var(--color-panel-hover);
+    --stroke: var(--color-border);
+    --text-1: var(--color-text);
+    --text-2: var(--color-text-secondary);
+    --text-3: var(--color-text-muted);
+    --theme-1: var(--color-accent);
+    --theme-2: var(--color-accent-hover);
+    --grad: linear-gradient(135deg, #9277e8 0%, #a58df0 100%);
+    --ok: var(--color-success);
+    --warn: var(--color-warning);
+    --err: var(--color-danger);
+    --s-1: 0.618rem;
+    --s-2: 1rem;
+    --s-3: 1.618rem;
+    --s-4: 2.618rem;
+    --s-5: 4.236rem;
+    --fs-xs: 11px;
+    --fs-sm: 13px;
+    --fs-base: 15px;
+    --fs-lg: 17px;
+    --fs-xl: 21px;
+    --fs-2xl: 27px;
+    --fs-3xl: 34px;
+    --ease-out-soft: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --ease-page: cubic-bezier(0.16, 1, 0.3, 1);
+    color-scheme: dark;
+  }
+
+  /* 夜间模式 nights_stay：更柔和、低对比的深色主题。 */
+  :root[data-theme="dim"] {
+    --color-bg: #121419;
+    --color-sidebar: #171a20;
+    --color-panel: #1b1f27;
+    --color-panel-hover: #232832;
+    --color-border: #2c323d;
+    --color-text: #e2e6ef;
+    --color-text-secondary: #9aa3b5;
+    --color-text-muted: #6b7488;
+  }
+
+  html,
+  body,
+  #app {
+    height: 100%;
+    margin: 0;
+  }
+
+  html {
+    background: var(--bg-base);
+    --app-scale: 1;
+  }
+
+
+  body {
+    overflow: hidden;
+    color: var(--text-1);
+    font-family: var(--font-sans);
+    font-size: var(--fs-base);
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    user-select: none;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.24);
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  /* 规格书 §19.1：焦点状态必须在深色背景上清晰可见，
+     输入类控件使用内描边，避免与容器边框混淆 */
+  :focus-visible:is(input, textarea, select) {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+}
+
+@layer base {
+  html {
+    font-size: calc(16px * var(--app-scale, 1));
+  }
+
+  :root[data-density="compact"] {
+    --row-gap: 2px;
+  }
+
+  :root[data-density="cozy"] {
+    --row-gap: 6px;
+  }
+
+  :root[data-motion="off"] * {
+    animation-duration: 0ms !important;
+    transition-duration: 0ms !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0ms !important;
+    transition-duration: 0ms !important;
+  }
+}
